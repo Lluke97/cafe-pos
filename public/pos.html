@@ -126,6 +126,30 @@
   }
   var DEVICE_NAME = getDeviceName();
 
+  // ---------- 화면 꺼짐 방지 (계산대 화면) ----------
+  // 주문 받는 중간에 화면이 자동으로 꺼지면 다음 주문을 못 받으니, 이 탭이
+  // 보이는 동안은 화면이 꺼지지 않게 잠금을 건다. 잠금은 탭을 다른 창으로
+  // 전환하거나 화면을 끄면 브라우저가 알아서 풀어버리므로, 다시 이 탭으로
+  // 돌아올 때(visibilitychange)마다 재요청한다. 구형 브라우저(이 API
+  // 미지원)에서는 그냥 조용히 아무 일도 안 함 — 화면 꺼짐 방지 기능이
+  // 없을 뿐, 주문 기능 자체에는 영향 없음.
+  var wakeLock = null;
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', function () { wakeLock = null; });
+    } catch (e) {
+      // 배터리 절약 모드 등으로 거부될 수 있음 — 무시하고 다음 기회(탭
+      // 재방문 등)에 다시 시도.
+      console.log('[wakelock] 요청 실패(무시):', e.message);
+    }
+  }
+  requestWakeLock();
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
+
   var MENU = [];
   var cart = {};
   var payMethod = null;
