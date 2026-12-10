@@ -959,12 +959,59 @@
       '<div class="kpi-card"><div class="label">🙏 오늘 Free 제공</div><div class="value">' + fmt(t.free || 0) + '</div></div>';
 
     document.getElementById('summaryRows').innerHTML = days.map(function (d) {
-      return '<tr><td>' + d.date + '</td><td>' + fmt(d.revenue) + '</td><td>' + fmt(d.cash) + '</td><td>' + fmt(d.tng) + '</td>' +
+      return '<tr class="summary-day-row" data-date="' + d.date + '" style="cursor:pointer">' +
+        '<td>▸ ' + d.date + '</td><td>' + fmt(d.revenue) + '</td><td>' + fmt(d.cash) + '</td><td>' + fmt(d.tng) + '</td>' +
         '<td>' + fmt(d.free || 0) + '</td><td>' + fmt(d.cost) + '</td><td>' + fmt(d.profit) + '</td></tr>';
     }).join('') || '<tr><td colspan="7">데이터 없음</td></tr>';
 
     renderChart();
   }
+
+  // ---------- 날짜별 매출 상세 (메뉴별 내역) ----------
+  // 정산하기 전에 "이 매출이 정확히 뭘 팔아서 나온 건지" 확인할 수 있게,
+  // 요약 테이블의 날짜 행을 누르면 그날 주문들을 모아 메뉴별 수량/금액으로
+  // 펼쳐 보여준다. 같은 날짜를 다시 누르면 접힌다. 한 번 불러온 날짜는
+  // 캐시해서 다시 누를 때 또 불러오지 않는다.
+  var summaryDetailCache = {};
+  function buildMenuBreakdownHtml(orders) {
+    var byItem = {};
+    var order = [];
+    orders.forEach(function (o) {
+      (o.items || []).forEach(function (it) {
+        if (!byItem[it.name]) { byItem[it.name] = { qty: 0, amount: 0 }; order.push(it.name); }
+        byItem[it.name].qty += it.qty;
+        byItem[it.name].amount += it.qty * (it.price || 0);
+      });
+    });
+    if (order.length === 0) return '<div style="padding:10px; color:var(--text-muted); font-size:13px;">이 날짜엔 주문 내역이 없어요.</div>';
+    order.sort(function (a, b) { return byItem[b].amount - byItem[a].amount; });
+    var rows = order.map(function (name) {
+      var v = byItem[name];
+      return '<tr><td>' + esc(name) + '</td><td>' + v.qty + '개</td><td>' + fmt(v.amount) + '</td></tr>';
+    }).join('');
+    return '<table class="admin-table" style="margin:0;"><thead><tr><th>메뉴</th><th>수량</th><th>금액</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+
+  document.getElementById('summaryRows').addEventListener('click', async function (ev) {
+    var row = ev.target.closest('tr.summary-day-row');
+    if (!row) return;
+    var date = row.getAttribute('data-date');
+    var next = row.nextElementSibling;
+    if (next && next.classList.contains('summary-detail-row')) {
+      next.remove();
+      return;
+    }
+    // 이미 펼쳐져 있던 다른 날짜가 있으면 접어준다 (한 번에 하나만).
+    document.querySelectorAll('.summary-detail-row').forEach(function (r) { r.remove(); });
+    var detailTr = document.createElement('tr');
+    detailTr.className = 'summary-detail-row';
+    detailTr.innerHTML = '<td colspan="7" style="background:var(--surface-2); padding:10px;">불러오는 중…</td>';
+    row.insertAdjacentElement('afterend', detailTr);
+    if (!summaryDetailCache[date]) {
+      summaryDetailCache[date] = await api('/api/admin/orders?date=' + date);
+    }
+    detailTr.querySelector('td').innerHTML = buildMenuBreakdownHtml(summaryDetailCache[date]);
+  });
 
   // ---------- CSV export ----------
   function downloadCsv(filename, rows) {
