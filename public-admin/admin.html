@@ -456,11 +456,17 @@
         (from || '-') + ' ~ ' + (to || '-') + ' 사이의 매출·지출로 비교해요' + countNote;
     }
     // Prefill the "최신 잔액" inputs with the system's expected amount
-    // (이전 잔액 + 그 이후 집계) so the owner only has to correct it if the
-    // real count differs. Bank has no "recorded" figure (cafe-pos doesn't
-    // track bank transfers) so it's just prefilled with last time's value.
-    document.getElementById('actualCash').value = (s.lastActualCash + s.recordedCash).toFixed(2);
-    document.getElementById('actualTng').value = (s.lastActualTng + s.recordedTng).toFixed(2);
+    // (이전 잔액 + 그 이후 매출 - 그 이후 지출) so the owner only has to
+    // correct it if the real count differs. 지출을 안 빼고 매출만 더하면
+    // 실제 정산(POST /api/admin/settlement)이 계산하는 expectedCash/
+    // expectedTng보다 지출만큼 부풀려진 값이 미리 채워져서, "이번 주
+    // 증가액"도 그만큼 더 크게 보이고 실사 차이를 못 잡아낸다 — 서버는
+    // 이미 recordedCashExpense/recordedTngExpense를 내려주고 있었는데
+    // 여기서만 빼먹고 있었음. Bank has no "recorded" figure (cafe-pos
+    // doesn't track bank transfers) so it's just prefilled with last
+    // time's value.
+    document.getElementById('actualCash').value = (s.lastActualCash + s.recordedCash - s.recordedCashExpense).toFixed(2);
+    document.getElementById('actualTng').value = (s.lastActualTng + s.recordedTng - s.recordedTngExpense).toFixed(2);
     document.getElementById('actualBank').value = (s.lastActualBank || 0).toFixed(2);
     updateIncreaseDisplay();
   }
