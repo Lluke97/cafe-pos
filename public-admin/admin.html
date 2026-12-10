@@ -174,7 +174,9 @@
   <div class="menu-form-row">
     <div class="field" style="max-width:200px"><label>날짜 필터</label><input type="date" id="ordersDate"></div>
     <button id="ordersCsvBtn" class="btn btn-secondary" style="flex:0 0 auto; padding:10px 16px;">⬇ 엑셀(CSV) 다운로드</button>
+    <button id="ordersAddBtn" class="btn" style="flex:0 0 auto; padding:10px 16px;">+ 주문 수동 추가</button>
   </div>
+  <p style="margin:0 0 10px; color:var(--text-muted); font-size:13px;">계산대에서 못 찍은 주문(돈은 받았는데 포스에 안 찍힌 경우)을 여기서 직접 추가할 수 있어요. 품목/결제수단/시간을 적고 저장하면 됩니다.</p>
   <div class="table-scroll">
     <table class="admin-table">
       <thead><tr><th>시간</th><th>내역</th><th>결제</th><th>기기</th><th>합계</th><th></th></tr></thead>
@@ -1074,6 +1076,26 @@
   }
   document.getElementById('ordersDate').addEventListener('change', loadOrders);
 
+  // "+ 주문 수동 추가" — 계산대에서 못 찍고 지나간 주문을 관리자 화면에서
+  // 직접 입력. 기존 "수정" 행 편집기(orderEditRowHtml/itemEditRowHtml)를
+  // 그대로 재사용하되, data-save="new"인 임시 행으로 테이블 맨 위에 꽂아
+  // 넣는다 — 저장 시 PUT이 아니라 POST로 새 주문을 만든다(아래 saveBtn
+  // 분기 참고).
+  document.getElementById('ordersAddBtn').addEventListener('click', function () {
+    var draft = {
+      id: 'new',
+      createdAt: new Date().toISOString(),
+      items: [{ name: '', qty: 1, price: 0 }],
+      pay: '현금',
+      device: '관리자(수동입력)',
+      total: 0
+    };
+    document.getElementById('ordersRows').insertAdjacentHTML('afterbegin', orderEditRowHtml(draft));
+    var firstRow = document.querySelector('#ordersRows tr[data-id="new"]');
+    var nameInput = firstRow.querySelector('.item-name');
+    if (nameInput) nameInput.focus();
+  });
+
   // One delegated listener on the table body — rows get swapped in/out of
   // edit mode via outerHTML, so re-binding per-button on every render would
   // just be extra bookkeeping for the same result.
@@ -1112,8 +1134,13 @@
       document.querySelector('#ordersRows tr[data-id="' + id + '"]').outerHTML = orderEditRowHtml(o);
     } else if (cancelBtn) {
       var id2 = cancelBtn.getAttribute('data-cancel');
-      var o2 = lastOrders.find(function (x) { return x.id === id2; });
-      document.querySelector('#ordersRows tr[data-id="' + id2 + '"]').outerHTML = orderRowHtml(o2);
+      if (id2 === 'new') {
+        // 방금 추가하려던 임시 행 — 저장된 적 없으니 그냥 지운다.
+        document.querySelector('#ordersRows tr[data-id="new"]').remove();
+      } else {
+        var o2 = lastOrders.find(function (x) { return x.id === id2; });
+        document.querySelector('#ordersRows tr[data-id="' + id2 + '"]').outerHTML = orderRowHtml(o2);
+      }
     } else if (delBtn) {
       if (!confirm('이 주문을 삭제할까요?')) return;
       await fetch('/api/admin/orders/' + delBtn.getAttribute('data-del'), { method: 'DELETE' });
@@ -1149,11 +1176,30 @@
       if (items.length === 0) return alert('항목을 최소 1개 입력해주세요 (이름/수량 확인)');
       if (Number.isNaN(total) || total <= 0) return alert('합계를 올바르게 입력해주세요');
       if (!createdAt) return alert('시간을 올바르게 입력해주세요');
-      await fetch('/api/admin/orders/' + id3, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pay: pay, total: total, device: device || null, createdAt: createdAt, items: items })
-      });
+      if (id3 === 'new') {
+        // 새 주문 추가 — 계산대와 같은 공개 주문 생성 엔드포인트를 그대로
+        // 써서 만든다. 이 엔드포인트는 생성 시각을 항상 "지금"으로 찍으므로,
+        // 관리자가 과거 시각으로 바꿔 입력했다면 생성 직후 한 번 더 PUT으로
+        // 그 시각으로 고쳐준다(같은 주문 수정 때 쓰는 엔드포인트 재사용).
+        var created = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: items, total: total, pay: pay, device: device || null, cashier: '관리자(수동입력)' })
+        }).then(function (r) { return r.json(); });
+        if (created && created.id && Math.abs(new Date(created.createdAt) - new Date(createdAt)) > 2000) {
+          await fetch('/api/admin/orders/' + created.id, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pay: pay, total: total, device: device || null, createdAt: createdAt, items: items })
+          });
+        }
+      } else {
+        await fetch('/api/admin/orders/' + id3, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pay: pay, total: total, device: device || null, createdAt: createdAt, items: items })
+        });
+      }
       loadOrders(); loadSummary(); loadSettlementStatus();
     }
   });
