@@ -696,9 +696,17 @@ app.get('/api/admin/expenses', (req, res) => {
   if (req.query.to) expenses = expenses.filter((e) => e.date <= req.query.to);
   // Exact-timestamp range (sinceAt exclusive, uptoAt inclusive) — used by the
   // weekly report so it matches a settlement's own cutoffs exactly. See the
-  // matching comment on /api/admin/orders.
+  // matching comment on /api/admin/orders. NOTE: intentionally NOT applied to
+  // expenses below — see sinceDate/uptoDate.
   if (req.query.sinceAt) expenses = expenses.filter((e) => e.createdAt > req.query.sinceAt);
   if (req.query.uptoAt) expenses = expenses.filter((e) => e.createdAt <= req.query.uptoAt);
+  // Business-day range (sinceDate/uptoDate, both inclusive) — what the weekly
+  // report actually uses for expenses, matching recordedExpensesSince(). Kept
+  // separate from the from/to pair above (which is exclusive-from, for the
+  // expenses tab's own date picker) and from sinceAt/uptoAt (createdAt-based,
+  // right for orders but wrong for expenses — see recordedExpensesSince()).
+  if (req.query.sinceDate) expenses = expenses.filter((e) => e.date >= req.query.sinceDate);
+  if (req.query.uptoDate) expenses = expenses.filter((e) => e.date <= req.query.uptoDate);
   expenses.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   res.json(expenses);
 });
@@ -782,12 +790,22 @@ function recordedTotalsSince(sinceAt, beforeOrAt) {
 // purchases — cash or TnG spent on 원재료/운영비/기타 reduces what should
 // be on hand, so settlement needs to subtract this, not just add sales.
 // 카드 (card) expenses don't touch cash/TnG on hand, so they're excluded.
-function recordedExpensesSince(sinceAt, beforeOrAt) {
+//
+// Bucketed by the expense's own 업무일자 (e.date, YYYY-MM-DD, inclusive on
+// both ends) — NOT e.createdAt. Unlike orders (always logged live at the
+// POS, so createdAt IS the business moment), 구매·지출 입력 lets staff
+// pick date freely and often submit it late (e.g. logging Sunday's ice
+// purchase on Monday). Matching on createdAt meant a correctly-dated
+// expense could still fall outside the settlement's exact timestamp
+// window and silently drop out of the 정산 total, even though it showed
+// up fine in the 지출 탭 (which already filtered by e.date). Matching on
+// e.date makes both agree.
+function recordedExpensesSince(from, to) {
   const expenses = db.getExpenses();
   let cash = 0, tng = 0;
   expenses.forEach((e) => {
-    if (sinceAt && e.createdAt <= sinceAt) return;
-    if (beforeOrAt && e.createdAt > beforeOrAt) return;
+    if (from && e.date < from) return;
+    if (to && e.date > to) return;
     if (e.payment === '현금') cash += e.amount;
     else if (e.payment === '터치앤고') tng += e.amount;
   });
@@ -811,7 +829,7 @@ app.get('/api/admin/settlement-status', (req, res) => {
   const sinceAt = from ? justBeforeDayIso(from) : null;
   const beforeOrAt = to ? endOfDayIso(to) : undefined;
   const recorded = recordedTotalsSince(sinceAt, beforeOrAt);
-  const spent = recordedExpensesSince(sinceAt, beforeOrAt);
+  const spent = recordedExpensesSince(from, to);
   res.json({
     from: from || null,
     to: to || null,
@@ -887,7 +905,7 @@ app.post('/api/admin/settlement', (req, res) => {
     });
   }
   const recorded = recordedTotalsSince(sinceAt, beforeOrAt);
-  const spent = recordedExpensesSince(sinceAt, beforeOrAt);
+  const spent = recordedExpensesSince(from, to);
   // actualCash/actualTng are the full amount on hand right now ("최신 잔액"),
   // so what we expect them to be is last time's balance plus what came in
   // since, minus what went back out to pay for 현금/터치앤고 purchases —

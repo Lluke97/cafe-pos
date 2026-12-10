@@ -628,12 +628,19 @@
   async function buildReport(record) {
     var since = record.since; // display label only — null, or the previous settlement's date
     var to = record.date;
-    // Use the settlement's own exact timestamp bounds (sinceAt/uptoAt), not
-    // the calendar-date strings — those can match the same day (e.g. 정산
+    // Orders: use the settlement's own exact timestamp bounds (sinceAt/uptoAt),
+    // not the calendar-date strings — those can match the same day (e.g. 정산
     // 기준일을 연달아 같은 날로 설정한 경우) and silently return nothing.
     var qs = (record.sinceAt ? ('sinceAt=' + encodeURIComponent(record.sinceAt) + '&') : '') +
       'uptoAt=' + encodeURIComponent(record.uptoAt || (to + 'T23:59:59.999Z'));
-    var expenses = await api('/api/admin/expenses?' + qs);
+    // Expenses: use the settlement's own business-day bounds (since/date,
+    // both inclusive) instead — matches recordedExpensesSince() on the
+    // server, which buckets expenses by their 업무일자(e.date), not by
+    // createdAt (지출은 나중에 날짜를 맞춰 늦게 입력할 수 있어서, 입력 시각
+    // 기준으로 자르면 정산엔 반영됐는데 리포트엔 빠지는 식으로 어긋날 수 있음).
+    var expenseQs = (record.since ? ('sinceDate=' + encodeURIComponent(record.since) + '&') : '') +
+      'uptoDate=' + encodeURIComponent(to);
+    var expenses = await api('/api/admin/expenses?' + expenseQs);
     var ordersInRange = await api('/api/admin/orders?' + qs);
     var summary = await api('/api/admin/summary');
 
